@@ -1,4 +1,5 @@
 mod common;
+mod errors;
 mod optional;
 mod self_ref;
 mod union_variant;

@@ -6,8 +6,10 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 readme.workspace = true
+authors.workspace = true
 
 [dependencies]
 capnp_conv2_macros.workspace = true
 
 capnp.workspace = true
+thiserror.workspace = true

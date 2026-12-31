@@ -1,5 +1,8 @@
-use capnp::{traits::Owned, Result};
+use capnp::traits::Owned;
 pub use capnp_conv2_macros::capnp_conv;
+
+mod error;
+pub use error::{Error, FieldPath, PathSegment, Result};
 
 pub trait Writable {
     type OwnedType: Owned;

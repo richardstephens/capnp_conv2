@@ -69,7 +69,7 @@ impl StructInfo {
         let (non_union_field_names, non_union_readers): (Vec<&Ident>, Vec<TokenStream2>) =
             non_union_fields
                 .iter()
-                .map(|field| (&field.rust_name, field.generate_field_reader(false)))
+                .map(|field| (&field.rust_name, field.generate_field_reader(false, false)))
                 .unzip();
 
         let match_arms: Vec<TokenStream2> = union_fields
@@ -82,7 +82,7 @@ impl StructInfo {
                     .map(|union_field| {
                         let field_name = &union_field.rust_name;
                         if &field.rust_name == field_name {
-                            let field_reader = union_field.generate_field_reader(true);
+                            let field_reader = union_field.generate_field_reader(true, false);
                             quote!(#field_name: Some(#field_reader))
                         } else {
                             quote!(#field_name: None)
@@ -99,6 +99,7 @@ impl StructInfo {
             })
             .collect();
 
+        let which_reader = generate_which_reader();
         let reader_body = if match_arms.is_empty() {
             quote! {
               Ok(Self {
@@ -108,7 +109,7 @@ impl StructInfo {
         } else {
             quote! {
               #(let #non_union_field_names = #non_union_readers;)*
-              Ok(match reader.which()? {
+              Ok(match #which_reader {
                 #(#match_arms,)*
               })
             }
@@ -204,7 +205,7 @@ impl EnumInfo {
                 let rust_variant_name = &field.rust_name;
                 let capnp_field_name = field.get_capnp_name(ToSnakeCase::to_snake_case);
                 let capnp_variant_name = to_ident(capnp_field_name.to_upper_camel_case());
-                let field_reader = field.generate_field_reader(true);
+                let field_reader = field.generate_field_reader(true, true);
                 let variant = if field.is_unit_variant {
                     quote!(Self::#rust_variant_name)
                 } else if field.has_phantom_in_variant {
@@ -219,8 +220,9 @@ impl EnumInfo {
             })
             .collect();
 
+        let which_reader = generate_which_reader();
         let reader_body = quote! {
-            Ok(match reader.which()? {
+            Ok(match #which_reader {
                 #(#match_arm_readers,)*
             })
         };
@@ -238,7 +240,7 @@ impl EnumInfo {
 }
 
 impl FieldInfo {
-    fn generate_field_reader(&self, pre_fetched: bool) -> TokenStream2 {
+    fn generate_field_reader(&self, pre_fetched: bool, is_variant: bool) -> TokenStream2 {
         let inner = if matches!(self.field_type, FieldType::Phantom) {
             quote!(::std::marker::PhantomData)
         } else if self.skip_read {
@@ -253,7 +255,7 @@ impl FieldInfo {
             }
         } else {
             let capnp_field_name = self.get_capnp_name(ToSnakeCase::to_snake_case);
-            if self.is_optional {
+            let field_reader = if self.is_optional {
                 let field_reader =
                     self.field_type
                         .generate_field_reader(quote!(reader), &capnp_field_name, false);
@@ -276,6 +278,17 @@ impl FieldInfo {
                 };
                 self.field_type
                     .generate_field_reader(reader_name, &capnp_field_name, pre_fetched)
+            };
+            if self.field_type.is_fallible() {
+                let name = self.rust_name.unraw().to_string();
+                let segment = if is_variant {
+                    quote!(::capnp_conv2::PathSegment::Variant(#name))
+                } else {
+                    quote!(::capnp_conv2::PathSegment::Field(#name))
+                };
+                generate_segment_wrapper(&field_reader, &segment)
+            } else {
+                field_reader
             }
         };
         match self.box_kind {
@@ -405,7 +418,7 @@ impl FieldType {
                 quote!(#union_path::read(#reader_name)?)
             }
             FieldType::List(item_type) => {
-                let item_getter = item_type.generate_struct_field_reader_list_item();
+                let item_getter = item_type.generate_list_item_reader();
                 quote! {
                   {
                     let reader = #getter?;
@@ -425,6 +438,28 @@ impl FieldType {
         }
     }
 
+    fn generate_list_item_reader(&self) -> TokenStream2 {
+        let item_reader = self.generate_struct_field_reader_list_item();
+        if self.is_fallible() {
+            generate_segment_wrapper(
+                &item_reader,
+                &quote!(::capnp_conv2::PathSegment::Index(idx)),
+            )
+        } else {
+            item_reader
+        }
+    }
+
+    fn is_fallible(&self) -> bool {
+        !matches!(
+            self,
+            FieldType::Phantom
+                | FieldType::EnumVariant
+                | FieldType::Void()
+                | FieldType::Primitive(_)
+        )
+    }
+
     fn generate_struct_field_reader_list_item(&self) -> TokenStream2 {
         match self {
             FieldType::Void() => quote!(()),
@@ -438,7 +473,7 @@ impl FieldType {
             FieldType::EnumRemote(_) => quote!(reader.get(idx)?.into()),
             FieldType::Enum(_) => quote!(reader.get(idx)?),
             FieldType::List(item_type) => {
-                let item_getter = item_type.generate_struct_field_reader_list_item();
+                let item_getter = item_type.generate_list_item_reader();
                 quote! {
                   {
                     let reader = reader.get(idx)?;
@@ -574,7 +609,7 @@ fn generate_readable_impl(
 
         fn read(
           reader: <Self::OwnedType as ::capnp::traits::Owned>::Reader<'_>
-        ) -> ::capnp::Result<Self> {
+        ) -> ::capnp_conv2::Result<Self> {
           #func_body
         }
       }
@@ -595,11 +630,26 @@ fn generate_try_from_impl(
         #(#generics: ::capnp_conv2::Readable<OwnedType = #capnp_generics>,)*
         #(#capnp_generics: ::capnp::traits::Owned + 'static,)*
       {
-        type Error = ::capnp::Error;
+        type Error = ::capnp_conv2::Error;
 
-        fn try_from(reader: #capnp_path::Reader<'a, #(#capnp_generics),*>) -> ::capnp::Result<Self> {
+        fn try_from(reader: #capnp_path::Reader<'a, #(#capnp_generics),*>) -> ::capnp_conv2::Result<Self> {
           ::capnp_conv2::Readable::read(reader)
         }
       }
+    }
+}
+
+fn generate_segment_wrapper(expr: &TokenStream2, segment: &TokenStream2) -> TokenStream2 {
+    quote! {
+      (|| -> ::capnp_conv2::Result<_> { ::core::result::Result::Ok(#expr) })()
+        .map_err(|e| e.prepend_segment(#segment))?
+    }
+}
+
+fn generate_which_reader() -> TokenStream2 {
+    quote! {
+      reader.which().map_err(|e| {
+        ::capnp_conv2::Error::from(e).prepend_segment(::capnp_conv2::PathSegment::Discriminant)
+      })?
     }
 }

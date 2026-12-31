@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.7
+
+### 0.7.0 (draft)
+
+- **Breaking:** `Readable::read` and the generated `TryFrom<Reader>` now return
+  `capnp_conv2::Error` instead of `capnp::Error`.  The new type captures the path
+  in the rust type hierarchy where the error occurred. Hand-written `Readable`
+  impls must change their return type to `capnp_conv2::Result<Self>`. 
+
+## 0.6
+
+### 0.6.0
+
+ - Bump capnp and capnpc to 0.28
+
 ## 0.5
 
 ### 0.5.1

@@ -51,13 +51,21 @@ The `capnp_conv` proc macro implements the `capnp_conv2::Readable`, `capnp_conv2
 and `TryFrom<Reader>` traits, which handle all of the reading/writing:
 
 ```rust
-fn read(reader: capnp_struct::Reader) -> Result<RustStruct, capnp::Error> {
-  RustStruct::read(reader)?
+fn read(reader: capnp_struct::Reader) -> Result<RustStruct, capnp_conv2::Error> {
+  RustStruct::read(reader)
 }
 fn write(rust_struct: RustStruct, builder: capnp_struct::Builder) {
   rust_struct.write(builder)
 }
 ```
+
+## Errors
+
+`Readable::read` and the generated `TryFrom<Reader>` return `capnp_conv2::Error`,
+wrapping the underlying `capnp::Error` where appropriate and cpaturing where in
+the Rust type hierarchy the failure ocurred.
+
+The enum is `#[non_exhaustive]` - future additions may add new error variants
 
 ## Special Type Handling
 

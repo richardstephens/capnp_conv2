@@ -55,12 +55,14 @@ impl From<core::str::Utf8Error> for Error {
     }
 }
 
-impl From<Error> for capnp::Error {
-    fn from(err: Error) -> Self {
+impl TryFrom<Error> for capnp::Error {
+    type Error = Error;
+
+    fn try_from(err: Error) -> std::result::Result<Self, Self::Error> {
         match err {
             Error::Capnp { source, .. } => {
                 //TODO: is it possible to append the path into the error without losing the additional information?
-                source
+                Ok(source)
             }
         }
     }

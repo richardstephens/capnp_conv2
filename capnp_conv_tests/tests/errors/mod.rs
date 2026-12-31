@@ -139,7 +139,7 @@ fn converts_to_capnp_error() {
     let mut input = valid_outer();
     input.items[0].kind = KindV2::K2;
 
-    let err: capnp::Error = read_as_v1(&input).unwrap_err().into();
+    let err: capnp::Error = read_as_v1(&input).unwrap_err().try_into().unwrap();
     assert_eq!(
         err.kind,
         ErrorKind::EnumValueOrUnionDiscriminantNotPresent(NotInSchema(2))

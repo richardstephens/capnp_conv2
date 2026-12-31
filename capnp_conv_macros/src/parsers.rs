@@ -106,7 +106,7 @@ impl FieldInfo {
         let attr_info = FieldAttributesInfo::new(&field.attrs)?;
         let (field_type, field_wrapper) = FieldType::parse(
             &field.ty,
-            attr_info.as_type.as_ref(),
+            attr_info.adapter.as_ref(),
             attr_info.type_specifier,
         )?;
 
@@ -117,7 +117,7 @@ impl FieldInfo {
                 || attr_info.union_field
                 || attr_info.default.is_some()
                 || attr_info.name_override.is_some()
-                || attr_info.as_type.is_some()
+                || attr_info.adapter.is_some()
                 || !matches!(
                     attr_info.type_specifier,
                     FieldAttributeTypeSpecifier::Default
@@ -184,7 +184,7 @@ impl FieldInfo {
         let (variant_type, is_phantom) = get_variant_type(&variant.fields)?;
         let attr_info = FieldAttributesInfo::new(&variant.attrs)?;
         let (field_type, field_wrapper) = match variant_type {
-            Some(ty) => FieldType::parse(ty, attr_info.as_type.as_ref(), attr_info.type_specifier)?,
+            Some(ty) => FieldType::parse(ty, attr_info.adapter.as_ref(), attr_info.type_specifier)?,
             None => (FieldType::EnumVariant, FieldWrapper::None),
         };
 
@@ -220,16 +220,20 @@ impl FieldInfo {
             );
         }
 
-        if matches!(field_type, FieldType::EnumVariant)
-            && (!matches!(
+        if matches!(field_type, FieldType::EnumVariant) {
+            if !matches!(
                 attr_info.type_specifier,
                 FieldAttributeTypeSpecifier::Default
-            ) || attr_info.as_type.is_some())
-        {
-            return error(
-                variant.span(),
-                "Simple enums cannot have type specifier or `as` attributes",
-            );
+            ) || matches!(attr_info.adapter, Some(AdapterSpec::As(_)))
+            {
+                return error(
+                    variant.span(),
+                    "Simple enums cannot have type specifier or `as` attributes",
+                );
+            }
+            if matches!(attr_info.adapter, Some(AdapterSpec::Via(_))) {
+                return error(variant.span(), "Simple enums cannot have `via` attributes");
+            }
         }
 
         let box_kind = match field_wrapper {
@@ -257,11 +261,11 @@ impl FieldInfo {
 impl FieldType {
     fn parse(
         ty: &Type,
-        as_type: Option<&Type>,
+        adapter: Option<&AdapterSpec>,
         specifier: FieldAttributeTypeSpecifier,
     ) -> Result<(Self, FieldWrapper)> {
-        if let Some(wire_ty) = as_type {
-            return FieldType::parse_as(ty, wire_ty);
+        if let Some(adapter) = adapter {
+            return FieldType::parse_as(ty, adapter.wire_type(), adapter);
         }
         match try_peel_type(ty) {
             Some((ident, sub_type)) => match ident.to_string().as_str() {
@@ -284,7 +288,11 @@ impl FieldType {
         }
     }
 
-    fn parse_as(rust_ty: &Type, wire_ty: &Type) -> Result<(Self, FieldWrapper)> {
+    fn parse_as(
+        rust_ty: &Type,
+        wire_ty: &Type,
+        adapter: &AdapterSpec,
+    ) -> Result<(Self, FieldWrapper)> {
         if let Some((ident, _)) = try_peel_type(rust_ty) {
             if ident == "PhantomData" {
                 return Ok((FieldType::Phantom, FieldWrapper::None));
@@ -301,13 +309,17 @@ impl FieldType {
                                 "Arc" => FieldWrapper::Arc(rust_ident.clone()),
                                 _ => unreachable!(),
                             };
-                            return Ok((FieldType::parse_type_as(rust_sub, wire_sub)?, wrapper));
+                            return Ok((
+                                FieldType::parse_type_as(rust_sub, wire_sub, adapter)?,
+                                wrapper,
+                            ));
                         }
                     }
+                    let attr_name = adapter.attr_name();
                     return error(
                         wire_ident.span(),
                         format!(
-                            "`as` wrapper `{wire_ident}<...>` requires field type `{wire_ident}<...>`"
+                            "`{attr_name}` wrapper `{wire_ident}<...>` requires field type `{wire_ident}<...>`"
                         ),
                     );
                 }
@@ -315,12 +327,12 @@ impl FieldType {
             }
         }
         Ok((
-            FieldType::parse_type_as(rust_ty, wire_ty)?,
+            FieldType::parse_type_as(rust_ty, wire_ty, adapter)?,
             FieldWrapper::None,
         ))
     }
 
-    fn parse_type_as(rust_ty: &Type, wire_ty: &Type) -> Result<Self> {
+    fn parse_type_as(rust_ty: &Type, wire_ty: &Type, adapter: &AdapterSpec) -> Result<Self> {
         if let Some((wire_ident, wire_sub)) = try_peel_type(wire_ty) {
             match wire_ident.to_string().as_str() {
                 "Option" | "Box" | "Arc" | "PhantomData" => {
@@ -330,20 +342,21 @@ impl FieldType {
                     if let Some((rust_ident, rust_sub)) = try_peel_type(rust_ty) {
                         if rust_ident == "Vec" {
                             return Ok(FieldType::List(Box::new(FieldType::parse_type_as(
-                                rust_sub, wire_sub,
+                                rust_sub, wire_sub, adapter,
                             )?)));
                         }
                     }
+                    let attr_name = adapter.attr_name();
                     return error(
                         wire_ident.span(),
-                        "`as` wrapper `Vec<...>` requires field type `Vec<...>`",
+                        format!("`{attr_name}` wrapper `Vec<...>` requires field type `Vec<...>`"),
                     );
                 }
                 _ => {}
             }
         }
         Ok(FieldType::As {
-            adapter: Box::new(wire_ty.clone()),
+            adapter: Box::new(adapter.wrap_leaf(wire_ty)),
             target: Box::new(rust_ty.clone()),
         })
     }
@@ -440,10 +453,37 @@ enum FieldAttributeTypeSpecifier {
     Data,
 }
 
+enum AdapterSpec {
+    As(Type),
+    Via(Type),
+}
+
+impl AdapterSpec {
+    fn attr_name(&self) -> &'static str {
+        match self {
+            AdapterSpec::As(_) => "as",
+            AdapterSpec::Via(_) => "via",
+        }
+    }
+
+    fn wire_type(&self) -> &Type {
+        match self {
+            AdapterSpec::As(ty) | AdapterSpec::Via(ty) => ty,
+        }
+    }
+
+    fn wrap_leaf(&self, wire_ty: &Type) -> Type {
+        match self {
+            AdapterSpec::As(_) => wire_ty.clone(),
+            AdapterSpec::Via(_) => syn::parse_quote!(::capnp_conv2::Via<#wire_ty>),
+        }
+    }
+}
+
 struct FieldAttributesInfo {
     pub name_override: Option<Ident>,
     pub type_specifier: FieldAttributeTypeSpecifier,
-    pub as_type: Option<Type>,
+    pub adapter: Option<AdapterSpec>,
     pub default: Option<Path>,
     pub skip: bool,
     pub skip_read: bool,
@@ -457,7 +497,7 @@ impl FieldAttributesInfo {
         let mut attr_info = Self {
             name_override: None,
             type_specifier: FieldAttributeTypeSpecifier::Default,
-            as_type: None,
+            adapter: None,
             default: None,
             skip: false,
             skip_read: false,
@@ -514,8 +554,12 @@ impl FieldAttributesInfo {
           }
                 } else if meta.path.is_ident("as") {
                     let ty = meta.value()?.parse::<LitStr>()?.parse::<Type>()?;
-                    attr_info.as_type = Some(ty);
+                    attr_info.adapter = Some(AdapterSpec::As(ty));
                     FieldAttribute::As(meta.path.clone())
+                } else if meta.path.is_ident("via") {
+                    let ty = meta.value()?.parse::<LitStr>()?.parse::<Type>()?;
+                    attr_info.adapter = Some(AdapterSpec::Via(ty));
+                    FieldAttribute::Via(meta.path.clone())
                 } else if meta.path.is_ident("default") {
                     let path = meta.value()?.parse::<LitStr>()?.parse::<Path>()?;
 
@@ -539,7 +583,7 @@ impl FieldAttributesInfo {
                     FieldAttribute::UnionField(meta.path.clone())
                 } else {
                     return Err(meta.error(
-                        "expected `name`, `type`, `as`, `skip`, `skip_read`, \
+                        "expected `name`, `type`, `as`, `via`, `skip`, `skip_read`, \
                 `skip_write`, `default`, or `union_variant`",
                     ));
                 };
@@ -599,6 +643,30 @@ impl FieldAttributesInfo {
                         "`as` attribute with `skip` will never be used",
                     )
                 }
+                FieldAttribute::Via(ident)
+                    if processed_attrs
+                        .values()
+                        .any(|a| matches!(a, FieldAttribute::As(_))) =>
+                {
+                    return error(ident.span(), "`via` cannot be combined with `as`")
+                }
+                FieldAttribute::Via(ident)
+                    if processed_attrs
+                        .values()
+                        .any(|a| matches!(a, FieldAttribute::Type(_))) =>
+                {
+                    return error(ident.span(), "`via` cannot be combined with `type`")
+                }
+                FieldAttribute::Via(ident)
+                    if processed_attrs
+                        .values()
+                        .any(|a| matches!(a, FieldAttribute::Skip(_))) =>
+                {
+                    return error(
+                        ident.span(),
+                        "`via` attribute with `skip` will never be used",
+                    )
+                }
                 _ => {}
             }
         }
@@ -612,6 +680,7 @@ enum FieldAttribute {
     Name(Path),
     Type(Path),
     As(Path),
+    Via(Path),
     Default(Path),
     Skip(Path),
     SkipRead(Path),
@@ -625,6 +694,7 @@ impl ToTokens for FieldAttribute {
             FieldAttribute::Name(a) => tokens.extend(a.into_token_stream()),
             FieldAttribute::Type(a) => tokens.extend(a.into_token_stream()),
             FieldAttribute::As(a) => tokens.extend(a.into_token_stream()),
+            FieldAttribute::Via(a) => tokens.extend(a.into_token_stream()),
             FieldAttribute::Default(a) => tokens.extend(a.into_token_stream()),
             FieldAttribute::Skip(a) => tokens.extend(a.into_token_stream()),
             FieldAttribute::SkipRead(a) => tokens.extend(a.into_token_stream()),

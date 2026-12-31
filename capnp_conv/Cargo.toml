@@ -11,3 +11,4 @@ readme.workspace = true
 capnp_conv2_macros.workspace = true
 
 capnp.workspace = true
+thiserror.workspace = true

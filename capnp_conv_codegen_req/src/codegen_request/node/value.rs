@@ -1,4 +1,5 @@
 use capnp::schema_capnp;
+use capnp_conv2::{Error, PathSegment};
 use serde::{Deserialize, Serialize};
 
 /// Represents a value, e.g. a field default value, constant value, or annotation value.
@@ -30,9 +31,12 @@ pub enum Value {
 impl capnp_conv2::Readable for Value {
     type OwnedType = schema_capnp::value::Owned;
 
-    fn read(reader: schema_capnp::value::Reader<'_>) -> capnp::Result<Self> {
+    fn read(reader: schema_capnp::value::Reader<'_>) -> capnp_conv2::Result<Self> {
         use schema_capnp::value;
-        Ok(match reader.which()? {
+        let which = reader
+            .which()
+            .map_err(|e| Error::from(e).prepend_segment(PathSegment::Discriminant))?;
+        Ok(match which {
             value::Void(()) => Value::Void,
             value::Bool(v) => Value::Bool(v),
             value::Int8(v) => Value::Int8(v),
@@ -45,8 +49,15 @@ impl capnp_conv2::Readable for Value {
             value::Uint64(v) => Value::Uint64(v),
             value::Float32(v) => Value::Float32(v),
             value::Float64(v) => Value::Float64(v),
-            value::Text(t) => Value::Text(t?.to_string()?),
-            value::Data(d) => Value::Data(d?.to_vec()),
+            value::Text(t) => Value::Text(
+                t.map_err(Error::from)
+                    .and_then(|t| Ok(t.to_string()?))
+                    .map_err(|e| e.prepend_segment(PathSegment::Variant("Text")))?,
+            ),
+            value::Data(d) => Value::Data(
+                d.map_err(|e| Error::from(e).prepend_segment(PathSegment::Variant("Data")))?
+                    .to_vec(),
+            ),
             value::List(_) => Value::List,
             value::Enum(v) => Value::Enum(v),
             value::Struct(_) => Value::Struct,

@@ -1,10 +1,10 @@
 use std::{net::Ipv4Addr, sync::Arc};
 
-use capnp_conv2::{capnp_conv, Error, Readable, ReadableAs, Result, Writable, WritableAs};
+use capnp_conv2::{capnp_conv, Error, Readable, ReadableAs, Result, Via, Writable, WritableAs};
 
 use super::convert_capnp::{
     fallible_holder, holder, ip_v4, opt_string, prefix_len, raw_bytes, struct_union_holder,
-    union_holder,
+    union_holder, via_holder,
 };
 
 pub struct OptString;
@@ -210,4 +210,87 @@ pub enum FallibleWhich {
     Ok(()),
     #[capnp_conv(as = "PrefixLen")]
     Prefix(ValidPrefix),
+}
+
+impl From<IpV4> for Ipv4Addr {
+    fn from(ip: IpV4) -> Self {
+        Ipv4Addr::new(ip.octet1, ip.octet2, ip.octet3, ip.octet4)
+    }
+}
+
+impl From<&Ipv4Addr> for IpV4 {
+    fn from(ip: &Ipv4Addr) -> Self {
+        let [octet1, octet2, octet3, octet4] = ip.octets();
+        Self {
+            octet1,
+            octet2,
+            octet3,
+            octet4,
+        }
+    }
+}
+
+#[capnp_conv(prefix_len)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PrefixLenWire {
+    pub value: u8,
+}
+
+impl TryFrom<PrefixLenWire> for ValidPrefix {
+    type Error = String;
+
+    fn try_from(wire: PrefixLenWire) -> std::result::Result<Self, Self::Error> {
+        if wire.value <= 32 {
+            Ok(ValidPrefix(wire.value))
+        } else {
+            Err(format!("invalid prefix length: {}", wire.value))
+        }
+    }
+}
+
+impl From<&ValidPrefix> for PrefixLenWire {
+    fn from(prefix: &ValidPrefix) -> Self {
+        Self { value: prefix.0 }
+    }
+}
+
+#[capnp_conv(via_holder)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ViaHolder {
+    #[capnp_conv(as = "Via<IpV4>")]
+    pub ip: Ipv4Addr,
+    #[capnp_conv(as = "Option<Via<IpV4>>")]
+    pub opt_ip: Option<Ipv4Addr>,
+    #[capnp_conv(as = "Vec<Via<PrefixLenWire>>")]
+    pub prefixes: Vec<ValidPrefix>,
+}
+
+pub mod via_shortcut {
+    use std::net::Ipv4Addr;
+
+    use capnp_conv2::capnp_conv;
+
+    use super::{
+        super::convert_capnp::{fallible_holder, via_holder},
+        IpV4, PrefixLenWire, ValidPrefix,
+    };
+
+    #[capnp_conv(via_holder)]
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub struct ViaShortcutHolder {
+        #[capnp_conv(via = "IpV4")]
+        pub ip: Ipv4Addr,
+        #[capnp_conv(via = "Option<IpV4>")]
+        pub opt_ip: Option<Ipv4Addr>,
+        #[capnp_conv(via = "Vec<PrefixLenWire>")]
+        pub prefixes: Vec<ValidPrefix>,
+    }
+
+    #[capnp_conv(fallible_holder::which)]
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub enum ViaShortcutWhich {
+        Ok(()),
+        #[capnp_conv(via = "PrefixLenWire")]
+        Prefix(ValidPrefix),
+    }
 }

@@ -59,3 +59,10 @@ struct FallibleHolder {
     prefix @3 :PrefixLen;
   }
 }
+
+struct ViaHolder {
+  ip @0 :IpV4;
+  optIp @1 :IpV4;
+  prefixes @2 :List(PrefixLen);
+}
+

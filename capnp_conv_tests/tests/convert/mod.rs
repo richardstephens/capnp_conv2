@@ -9,9 +9,11 @@ use capnp::message::TypedBuilder;
 use capnp_conv2::{Error, PathSegment, Readable, Writable};
 
 use self::{
-    convert_capnp::{fallible_holder, holder, opt_string},
+    convert_capnp::{fallible_holder, holder, opt_string, via_holder},
     convert_rust::{
+        via_shortcut::{ViaShortcutHolder, ViaShortcutWhich},
         FallibleHolder, FallibleWhich, Holder, StructUnionHolder, UnionHolder, ValidPrefix,
+        ViaHolder,
     },
 };
 use crate::assert_identical;
@@ -216,4 +218,84 @@ fn valid_fallible_holder_roundtrips() {
         prefixes: vec![ValidPrefix(0), ValidPrefix(32)],
         which: FallibleWhich::Prefix(ValidPrefix(8)),
     });
+}
+
+#[test]
+fn via_adapter_roundtrips() {
+    for value in [
+        ViaHolder {
+            ip: Ipv4Addr::new(10, 0, 0, 1),
+            opt_ip: Some(Ipv4Addr::new(192, 168, 1, 1)),
+            prefixes: vec![ValidPrefix(8), ValidPrefix(24)],
+        },
+        ViaHolder {
+            ip: Ipv4Addr::LOCALHOST,
+            opt_ip: None,
+            prefixes: vec![],
+        },
+    ] {
+        assert_identical(&value);
+    }
+}
+
+#[test]
+fn via_adapter_conversion_error_records_path() {
+    let mut builder = TypedBuilder::<via_holder::Owned>::new_default();
+    {
+        let mut root = builder.init_root();
+        root.reborrow().init_ip().set_octet1(10);
+        let mut list = root.init_prefixes(2);
+        list.reborrow().get(0).set_value(24);
+        list.reborrow().get(1).set_value(42);
+    }
+    let err = ViaHolder::read(builder.get_root_as_reader().unwrap()).unwrap_err();
+    assert_eq!(err.path().to_string(), "prefixes[1]");
+
+    let (segments, msg) = expect_conversion_error(err);
+    assert_eq!(
+        segments,
+        vec![PathSegment::Field("prefixes"), PathSegment::Index(1)]
+    );
+    assert_eq!(msg, "invalid prefix length: 42");
+}
+
+#[test]
+fn via_shortcut_roundtrips_without_importing_via() {
+    for value in [
+        ViaShortcutHolder {
+            ip: Ipv4Addr::new(10, 0, 0, 1),
+            opt_ip: Some(Ipv4Addr::new(192, 168, 1, 1)),
+            prefixes: vec![ValidPrefix(8), ValidPrefix(24)],
+        },
+        ViaShortcutHolder {
+            ip: Ipv4Addr::LOCALHOST,
+            opt_ip: None,
+            prefixes: vec![],
+        },
+    ] {
+        assert_identical(&value);
+    }
+
+    assert_identical(&ViaShortcutWhich::Ok(()));
+    assert_identical(&ViaShortcutWhich::Prefix(ValidPrefix(16)));
+}
+
+#[test]
+fn via_shortcut_conversion_error_records_path() {
+    let mut builder = TypedBuilder::<via_holder::Owned>::new_default();
+    {
+        let mut root = builder.init_root();
+        root.reborrow().init_ip().set_octet1(10);
+        let mut list = root.init_prefixes(1);
+        list.reborrow().get(0).set_value(42);
+    }
+    let err = ViaShortcutHolder::read(builder.get_root_as_reader().unwrap()).unwrap_err();
+    assert_eq!(err.path().to_string(), "prefixes[0]");
+
+    let (segments, msg) = expect_conversion_error(err);
+    assert_eq!(
+        segments,
+        vec![PathSegment::Field("prefixes"), PathSegment::Index(0)]
+    );
+    assert_eq!(msg, "invalid prefix length: 42");
 }

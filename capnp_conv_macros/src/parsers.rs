@@ -867,4 +867,117 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn rejects_via_with_as() {
+        let err = parse_item(
+            r#"
+            struct S {
+                #[capnp_conv(as = "IpV4", via = "IpV4")]
+                f: Ipv4Addr,
+            }
+            "#,
+        )
+        .unwrap_err();
+        assert!(err
+            .to_string()
+            .contains("`via` cannot be combined with `as`"));
+    }
+
+    #[test]
+    fn rejects_via_with_type() {
+        let err = parse_item(
+            r#"
+            struct S {
+                #[capnp_conv(via = "IpV4", type = "data")]
+                f: Vec<u8>,
+            }
+            "#,
+        )
+        .unwrap_err();
+        assert!(err
+            .to_string()
+            .contains("`via` cannot be combined with `type`"));
+    }
+
+    #[test]
+    fn rejects_via_with_skip() {
+        let err = parse_item(
+            r#"
+            struct S {
+                #[capnp_conv(via = "IpV4", skip)]
+                f: Ipv4Addr,
+            }
+            "#,
+        )
+        .unwrap_err();
+        assert!(err
+            .to_string()
+            .contains("`via` attribute with `skip` will never be used"));
+    }
+
+    #[test]
+    fn rejects_via_on_phantom_data() {
+        let err = parse_item(
+            r#"
+            struct S<T> {
+                #[capnp_conv(via = "IpV4")]
+                p: PhantomData<T>,
+            }
+            "#,
+        )
+        .unwrap_err();
+        assert!(err
+            .to_string()
+            .contains("PhantomData fields cannot have field attributes"));
+    }
+
+    #[test]
+    fn rejects_via_on_simple_enum_variant() {
+        let err = parse_item(
+            r#"
+            enum E {
+                #[capnp_conv(via = "IpV4")]
+                A,
+                B,
+            }
+            "#,
+        )
+        .unwrap_err();
+        assert!(err
+            .to_string()
+            .contains("Simple enums cannot have `via` attributes"));
+    }
+
+    #[test]
+    fn rejects_mismatched_via_wrappers() {
+        for (src, expected) in [
+            (
+                r#"struct S { #[capnp_conv(via = "Option<IpV4>")] f: Ipv4Addr }"#,
+                "`via` wrapper `Option<...>` requires field type `Option<...>`",
+            ),
+            (
+                r#"struct S { #[capnp_conv(via = "Box<IpV4>")] f: Ipv4Addr }"#,
+                "`via` wrapper `Box<...>` requires field type `Box<...>`",
+            ),
+            (
+                r#"struct S { #[capnp_conv(via = "Vec<IpV4>")] f: Ipv4Addr }"#,
+                "`via` wrapper `Vec<...>` requires field type `Vec<...>`",
+            ),
+            (
+                r#"struct S { #[capnp_conv(via = "Vec<Option<IpV4>>")] f: Vec<Option<Ipv4Addr>> }"#,
+                "invalid generic argument type",
+            ),
+            (
+                r#"enum E { #[capnp_conv(via = "Option<IpV4>")] A(Option<Ipv4Addr>), B(()) }"#,
+                "Enums may not have `Option<T>`",
+            ),
+        ] {
+            let err = parse_item(src).unwrap_err();
+            assert!(
+                err.to_string().contains(expected),
+                "for `{src}`, expected `{expected}`, got `{err}`"
+            );
+        }
+    }
 }

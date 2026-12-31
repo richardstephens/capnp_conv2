@@ -59,6 +59,7 @@ pub fn is_ptr_type(field_type: &FieldType) -> bool {
             | FieldType::Struct(_)
             | FieldType::List(_)
             | FieldType::GenericStruct(_)
+            | FieldType::As { .. }
     )
 }
 

@@ -13,14 +13,30 @@ pub enum Error {
         #[source]
         source: capnp::Error,
     },
+    /// A [`ReadableAs`](crate::ReadableAs) adapter failed to convert a decoded wire value
+    /// into its target Rust type.
+    #[error("while reading {path}: {source}")]
+    Conversion {
+        path: FieldPath,
+        #[source]
+        source: Box<dyn std::error::Error + Send + Sync>,
+    },
 }
 
 impl Error {
+    /// Creates an [`Error::Conversion`] with an empty path.
+    pub fn conversion(source: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> Self {
+        Self::Conversion {
+            path: FieldPath::default(),
+            source: source.into(),
+        }
+    }
+
     /// Path to the field
     #[must_use]
     pub fn path(&self) -> &FieldPath {
         match self {
-            Self::Capnp { path, .. } => path,
+            Self::Capnp { path, .. } | Self::Conversion { path, .. } => path,
         }
     }
 
@@ -28,7 +44,7 @@ impl Error {
     #[must_use]
     pub fn prepend_segment(mut self, segment: PathSegment) -> Self {
         match &mut self {
-            Self::Capnp { path, .. } => path.0.insert(0, segment),
+            Self::Capnp { path, .. } | Self::Conversion { path, .. } => path.0.insert(0, segment),
         }
         self
     }
@@ -68,6 +84,7 @@ impl TryFrom<Error> for capnp::Error {
                 }
                 Ok(source)
             }
+            other => Err(other),
         }
     }
 }

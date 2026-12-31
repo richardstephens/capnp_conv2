@@ -144,6 +144,20 @@ fn converts_to_capnp_error() {
         err.kind,
         ErrorKind::EnumValueOrUnionDiscriminantNotPresent(NotInSchema(2))
     );
+    assert_eq!(err.extra(), "while reading items[0].kind");
+}
+
+#[test]
+fn try_from_capnp_error_preserves_extra_and_details() {
+    let mut source = capnp::Error::failed("boom".to_owned());
+    source.set_detail(0xdead_beef, b"payload".to_vec());
+
+    let wrapped = Error::from(source).prepend_segment(PathSegment::Field("inner"));
+    let converted: capnp::Error = wrapped.try_into().unwrap();
+
+    assert_eq!(converted.kind, ErrorKind::Failed);
+    assert_eq!(converted.extra(), "boom (while reading inner)");
+    assert_eq!(converted.get_detail(0xdead_beef), Some(&b"payload"[..]));
 }
 
 #[test]

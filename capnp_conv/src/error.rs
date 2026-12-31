@@ -60,8 +60,12 @@ impl TryFrom<Error> for capnp::Error {
 
     fn try_from(err: Error) -> std::result::Result<Self, Self::Error> {
         match err {
-            Error::Capnp { source, .. } => {
-                //TODO: is it possible to append the path into the error without losing the additional information?
+            Error::Capnp { path, mut source } => {
+                if source.extra().is_empty() {
+                    write!(source, "while reading {path}");
+                } else {
+                    write!(source, " (while reading {path})");
+                }
                 Ok(source)
             }
         }
@@ -71,7 +75,6 @@ impl TryFrom<Error> for capnp::Error {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum PathSegment {
-
     Field(&'static str),
     Variant(&'static str),
     Index(u32),

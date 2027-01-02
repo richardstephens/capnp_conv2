@@ -2,7 +2,7 @@
 
 ## 0.7
 
-### 0.7.0 (draft)
+### 0.7.0
 
 - **Breaking:** `Readable::read` and the generated `TryFrom<Reader>` now return
   `capnp_conv2::Error` instead of `capnp::Error`.  The new type captures the path

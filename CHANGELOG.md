@@ -7,7 +7,8 @@
 - **Breaking:** `Readable::read` and the generated `TryFrom<Reader>` now return
   `capnp_conv2::Error` instead of `capnp::Error`.  The new type captures the path
   in the rust type hierarchy where the error occurred. Hand-written `Readable`
-  impls must change their return type to `capnp_conv2::Result<Self>`. 
+  impls must change their return type to `capnp_conv2::Result<Self>`.
+- Support for inline conversions with `#[capnp_conv(via = "...")]` / `#[capnp_conv(as = "...")]`
 
 ## 0.6
 

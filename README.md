@@ -62,8 +62,12 @@ fn write(rust_struct: RustStruct, builder: capnp_struct::Builder) {
 ## Errors
 
 `Readable::read` and the generated `TryFrom<Reader>` return `capnp_conv2::Error`,
-wrapping the underlying `capnp::Error` where appropriate and cpaturing where in
-the Rust type hierarchy the failure ocurred.
+wrapping the underlying error as appropriate and capturing where in
+the Rust type hierarchy the failure occurred.
+
+ * `Error::Capnp` wraps an underlying `capnp::Error` and converts back to `capnp::Error`
+ * `Error::Conversion` wraps a failure from an inline conversion (`via` or `as`)
+
 
 The enum is `#[non_exhaustive]` - future additions may add new error variants
 
@@ -293,6 +297,98 @@ pub enum NodeParent {
 Setting the `#[capnp_conv(default = "path_to_func_to_call")]` attribute to a field that is configured as `skip_read` or `skip` will set the field to the output of calling the function specified rather than the default value during a read.
 
 Unions cannot contain default overrides.
+
+### Inline conversions
+
+Adding `#[capnp_conv(via = "...")]` above a struct or union field will convert the value to/from
+that type inline during reading and writing. The wire type must implement `Readable`, `Writable`,
+`TryFrom<Wire> for Target`/`From<Wire> for Target`, and `From<&Target> for Wire`:
+
+```capnp
+struct Port {
+  value @0 :UInt16;
+}
+
+struct Service {
+  port @0 :Port;
+  backupPort @1 :Port;
+  extraPorts @2 :List(Port);
+}
+```
+```rust
+use std::num::NonZeroU16;
+use capnp_conv2::capnp_conv;
+
+#[capnp_conv(port)]
+pub struct Port {
+    value: u16,
+}
+
+impl TryFrom<Port> for NonZeroU16 {
+    type Error = &'static str;
+
+    fn try_from(p: Port) -> Result<Self, Self::Error> {
+        NonZeroU16::new(p.value).ok_or("port must be non-zero")
+    }
+}
+
+impl From<&NonZeroU16> for Port {
+    fn from(p: &NonZeroU16) -> Self {
+        Self { value: p.get() }
+    }
+}
+
+#[capnp_conv(service)]
+pub struct Service {
+    #[capnp_conv(via = "Port")]
+    pub port: NonZeroU16,
+    #[capnp_conv(via = "Option<Port>")]
+    pub backup_port: Option<NonZeroU16>,
+    #[capnp_conv(via = "Vec<Port>")]
+    pub extra_ports: Vec<NonZeroU16>,
+}
+```
+
+
+#### Custom adapters (`as`, `ReadableAs`, and `WritableAs`)
+
+If you need direct access to the capnp `Reader`/`Builder`, you can implement
+`ReadableAs<T>` and `WritableAs<T>` on a local type and reference it with
+`#[capnp_conv(as = "...")]`:
+
+```rust
+use std::num::NonZeroU16;
+use capnp_conv2::{capnp_conv, Error, ReadableAs, Result, WritableAs};
+
+pub struct PortAdapter;
+
+impl ReadableAs<NonZeroU16> for PortAdapter {
+    type OwnedType = port::Owned;
+
+    fn read_as(reader: port::Reader<'_>) -> Result<NonZeroU16> {
+        NonZeroU16::new(reader.get_value())
+            .ok_or_else(|| Error::conversion("port must be non-zero"))
+    }
+}
+
+impl WritableAs<NonZeroU16> for PortAdapter {
+    type OwnedType = port::Owned;
+
+    fn write_as(value: &NonZeroU16, mut builder: port::Builder<'_>) {
+        builder.set_value(value.get());
+    }
+}
+
+#[capnp_conv(service)]
+pub struct Service {
+    #[capnp_conv(as = "PortAdapter")]
+    pub port: NonZeroU16,
+    #[capnp_conv(as = "Option<PortAdapter>")]
+    pub backup_port: Option<NonZeroU16>,
+    #[capnp_conv(as = "Vec<PortAdapter>")]
+    pub extra_ports: Vec<NonZeroU16>,
+}
+```
 
 ### Generics
 

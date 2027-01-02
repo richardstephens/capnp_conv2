@@ -311,6 +311,9 @@ impl FieldInfo {
             FieldType::UnnamedUnion(path) => path,
             FieldType::List(_) => return quote!(Vec::default()),
             FieldType::GenericStruct(path) => path,
+            FieldType::As { target, .. } => {
+                return quote!(<#target as ::core::default::Default>::default());
+            }
             _ => unimplemented!(),
         };
         let path = as_turbofish(path);
@@ -435,6 +438,9 @@ impl FieldType {
                 let struct_path = as_turbofish(struct_path);
                 quote!(#struct_path::read(#getter?)?)
             }
+            FieldType::As { adapter, target } => {
+                quote!(<#adapter as ::capnp_conv2::ReadableAs<#target>>::read_as(#getter?)?)
+            }
         }
     }
 
@@ -490,6 +496,9 @@ impl FieldType {
                 let struct_path = as_turbofish(struct_path);
                 quote!(#struct_path::read(reader.get(idx))?)
             }
+            FieldType::As { adapter, target } => {
+                quote!(<#adapter as ::capnp_conv2::ReadableAs<#target>>::read_as(reader.get(idx))?)
+            }
             _ => unimplemented!(),
         }
     }
@@ -504,7 +513,7 @@ impl FieldType {
         let (deref_field, ref_field) = if is_owned {
             (quote!(#field), quote!(&#field))
         } else {
-            (quote!(*#field), quote!(#field))
+            (quote!(*#field), quote!(&*#field))
         };
         match self {
             FieldType::Phantom => unimplemented!(),
@@ -538,6 +547,12 @@ impl FieldType {
             FieldType::GenericStruct(_) => {
                 quote!(#field.write(builder.reborrow().#initializer()))
             }
+            FieldType::As { adapter, target } => {
+                quote!(<#adapter as ::capnp_conv2::WritableAs<#target>>::write_as(
+                    #ref_field,
+                    builder.reborrow().#initializer()
+                ))
+            }
         }
     }
     fn generate_struct_field_writer_list_item(&self) -> TokenStream2 {
@@ -564,6 +579,12 @@ impl FieldType {
             }
             FieldType::GenericStruct(_) => {
                 quote!(item.write(builder.reborrow().get(idx as u32)))
+            }
+            FieldType::As { adapter, target } => {
+                quote!(<#adapter as ::capnp_conv2::WritableAs<#target>>::write_as(
+                    item,
+                    builder.reborrow().get(idx as u32)
+                ))
             }
             _ => unimplemented!(),
         }

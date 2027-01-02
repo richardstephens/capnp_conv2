@@ -1,5 +1,5 @@
 use proc_macro2::Ident;
-use syn::Path;
+use syn::{Path, Type};
 
 #[derive(Debug)]
 pub enum ItemInfo {
@@ -68,6 +68,10 @@ pub enum FieldType {
     List(Box<FieldType>),
     /// CapnpStruct(T1, T2, ...)
     GenericStruct(Path),
+    As {
+        adapter: Box<Type>,
+        target: Box<Type>,
+    },
 }
 
 #[derive(Debug)]
